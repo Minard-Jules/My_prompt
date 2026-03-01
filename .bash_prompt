@@ -1,0 +1,411 @@
+. ~/.color
+
+# ─── Configuration ────────────────────────────────────────────────────────────
+
+# ── Display ──────────────────────────────────────────────────
+show_memory_usage=true
+show_cpu_usage=false
+show_cpu_temp=false
+
+# ── Memory Unit ──────────────────────────────────────────────
+memory_unit="MiB"
+memory_unit_fr=true
+
+# ── CPU Smoothing ────────────────────────────────────────────
+cpu_history_size=5
+cpu_percent=0
+cpu_total_prev=0
+cpu_active_prev=0
+cpu_history=()
+
+cmd_start_time=0
+cmd_duration_ms=0
+cmd_running=0
+prompt_running=0
+
+# ─── Debug trap ───────────────────────────────────────────────────────────────
+debug_trap() {
+    if (( prompt_running == 1 )); then
+        return
+    fi
+    case "$BASH_COMMAND" in
+        update_prompt_data*|\
+        format_duration*|\
+        unit_to_fr*|\
+        mem_prompt*|\
+        timer_prompt*|\
+        git_prompt*|\
+        conda_prompt*|\
+        exit_prompt*|\
+        jobs_prompt*|\
+        root_prompt*|\
+        parse_git_branch*|\
+        cpu_usage_prompt*|\
+        cpu_temp_prompt*|\
+        mem_cpu_prompt*|\
+        os_logo*|\
+        user_prompt*|\
+        user_symbol*|\
+        calc_cpu*)
+            return
+            ;;
+    esac
+    cmd_start_time=$(date +%s%3N)
+    cmd_running=1
+}
+
+trap 'debug_trap' DEBUG
+
+# ─── Timer + format duration ─────────────────────────────────────────────────────────────
+format_duration() {
+  local ms=$1
+  if (( ms < 1000 )); then
+      echo "${ms}ms"
+  elif (( ms < 60000 )); then
+      printf "%.2fs" "$(echo "scale=2; $ms/1000" | bc)"
+  elif (( ms < 3600000 )); then
+      local s=$(( ms / 1000 ))
+      printf "%dm%02ds" $(( s / 60 )) $(( s % 60 ))
+  else
+      local s=$(( ms / 1000 ))
+      printf "%dh%02dm%02ds" $(( s / 3600 )) $(( (s % 3600) / 60 )) $(( s % 60 ))
+  fi
+}
+
+timer_prompt() {
+  local duration
+  duration=$(format_duration "$cmd_duration_ms")
+  if [ -n "$current_branch" ]; then
+    echo -e "\001${White}\002\001${On_Gray}\002 󱦟 ${duration} \001${Gray}\002\001${On_Purple}\002\001${Color_Off}\002"
+  else
+    echo -e "\001${White}\002\001${On_Gray}\002 󱦟 ${duration} \001${Gray}\002\001${On_Black}\002\001${Color_Off}\002"
+  fi
+}
+
+
+# ─── Calcul CPU ───────────────────────────────────────────────────────────────
+calc_cpu() {
+    local cpu_line user nice system idle iowait irq softirq steal guest guest_nice
+    cpu_line=$(grep '^cpu ' /proc/stat)
+    read -r _ user nice system idle iowait irq softirq steal guest guest_nice <<< "$cpu_line"
+
+    local total=$(( $user + $nice + $system + $idle + $iowait + $irq + $softirq + $steal + $guest + $guest_nice ))
+    local active=$(( $total - $idle - $iowait ))
+
+    if (( $cpu_total_prev == 0 )); then
+        cpu_total_prev=$total
+        cpu_active_prev=$active
+        cpu_percent=0
+        return
+    fi
+
+    local delta_total=$(( $total  - $cpu_total_prev ))
+    local delta_active=$(( $active - $cpu_active_prev ))
+    local raw=0
+    (( $delta_total > 0 )) && raw=$(( $delta_active * 100 / $delta_total ))
+
+    cpu_total_prev=$total
+    cpu_active_prev=$active
+
+    cpu_history+=("$raw")
+
+    if (( ${#cpu_history[@]} > cpu_history_size )); then
+        cpu_history=("${cpu_history[@]:1}")
+    fi
+
+    local sum=0
+    local val
+    for val in "${cpu_history[@]}"; do
+        sum=$(( $sum + $val ))
+    done
+    local avg=$(( $sum / ${#cpu_history[@]} ))
+
+    local diff=$(( $avg - $cpu_percent ))
+    (( diff < 0 )) && diff=$(( -diff ))
+    (( diff >= 3 )) && cpu_percent=$avg
+}
+
+# ─── PROMPT_COMMAND ───────────────────────────────────────────────────────────
+update_prompt_data() {
+  prompt_running=1
+  current_branch=$(parse_git_branch)
+  calc_cpu
+  if (( cmd_running == 1 )); then
+      local now
+      now=$(date +%s%3N)
+      cmd_duration_ms=$(( now - cmd_start_time ))
+      cmd_running=0
+  fi
+  prompt_running=0
+}
+PROMPT_COMMAND='last_exit=$?; update_prompt_data'
+
+# ─── Git ──────────────────────────────────────────────────────────────────────
+parse_git_branch() {
+  git branch 2>/dev/null | grep '*' | sed 's/* //'
+}
+
+git_prompt() {
+  if [ -n "$current_branch" ]; then
+    echo -e "\001${WBlack}\002\001${On_Purple}\002  ${current_branch} \001${Black}\002\001${On_Purple}\002\001${Color_Off}\002"
+  fi
+}
+
+# ─── Conda ────────────────────────────────────────────────────────────────────
+conda_prompt() {
+  if [ -n "$CONDA_DEFAULT_ENV" ]; then
+    if [ "$CONDA_DEFAULT_ENV" = "base" ]; then
+      echo -e "\001${Cyan}\002─( ${CONDA_DEFAULT_ENV})\001${Color_Off}\002"
+    elif [ "$CONDA_DEFAULT_ENV" = "Fortran_env" ]; then
+      echo -e "\001${Cyan}\002─(󱈚 ${CONDA_DEFAULT_ENV})\001${Color_Off}\002"
+    elif [ "$CONDA_DEFAULT_ENV" = "Python_env" ]; then
+      echo -e "\001${Cyan}\002─( ${CONDA_DEFAULT_ENV})\001${Color_Off}\002"
+    elif [ "$CONDA_DEFAULT_ENV" = "C_env" ]; then
+      echo -e "\001${Cyan}\002─( ${CONDA_DEFAULT_ENV})\001${Color_Off}\002"
+    elif [ "$CONDA_DEFAULT_ENV" = "Cpp_env" ]; then
+      echo -e "\001${Cyan}\002─( ${CONDA_DEFAULT_ENV})\001${Color_Off}\002"
+    else
+      echo -e "\001${Cyan}\002─(${CONDA_DEFAULT_ENV})\001${Color_Off}\002"
+    fi
+  fi
+}
+
+# ─── Exit / Jobs ──────────────────────────────────────────────────────────────
+exit_prompt() {
+  if [ $last_exit -ne 0 ]; then
+    echo -e " \001${Red}\002• (ERROR ${last_exit})\001${Color_Off}\002"
+  else
+    echo -e " \001${Green}\002•\001${Color_Off}\002"
+  fi
+}
+
+jobs_prompt() {
+  local job_count
+  job_count=$(jobs -p | wc -l)
+  if [ "$job_count" -gt 0 ]; then
+    echo -e " \001${Yellow}\002⚙  ${job_count}\001${Color_Off}\002"
+  fi
+}
+
+# ─── OS / User ────────────────────────────────────────────────────────────────
+os_logo() {
+    if [ -f /etc/os-release ]; then
+        . /etc/os-release
+        case "$ID" in
+            "ubuntu")
+                echo -e "\001${Orange}\002\001${White}\002\001${On_Orange}\002  \001${Orange}\002"
+                ;;
+            "debian")
+                echo -e "\001${White}\002\001${Red}\002\001${On_White}\002  \001${White}\002"
+                ;;
+            "arch")
+                echo -e "\001${Cyan}\002\001${White}\002\001${On_Cyan}\002  \001${Cyan}\002"
+                ;;
+            *)
+                echo -e "\001${Blue}\002\001${On_Blue}\002   "
+                ;;
+        esac
+    fi
+}
+
+user_prompt() {
+    if [ "$EUID" -eq 0 ]; then
+        echo -e "\001${WRed}\002\001${On_Blue}\002 \u@\h \001${Blue}\002"
+    else
+        echo -e "\001${WBlack}\002\001${On_Blue}\002 \u@\h \001${Blue}\002"
+    fi
+}
+
+user_symbol() {
+    if [ "$EUID" -eq 0 ]; then
+        echo -e "\001${Red}\002#\001${Color_Off}\002"
+    else
+        echo -e "\001${Green}\002\$\001${Color_Off}\002"
+    fi
+}
+
+# ─── Mémoire ──────────────────────────────────────────────────────────────────
+unit_to_fr() {
+    case "$1" in
+        "B")     echo "o"   ;;  # octet
+        "KiB")   echo "Kio" ;;  # kibioctet
+        "MiB")   echo "Mio" ;;  # mébioctet
+        "GiB")   echo "Gio" ;;  # gibioctet
+        "KB")    echo "Ko"  ;;  # kilooctet
+        "MB")    echo "Mo"  ;;  # mégaoctet
+        "GB")    echo "Go"  ;;  # gigaoctet
+        *)       echo "$1"  ;;  # fallback : unchanged
+    esac
+}
+
+mem_prompt() {
+    local total_kib available_kib used_kib percent
+    local total_fmt used_fmt unit_label
+
+    total_kib=$(awk '/^MemTotal:/     {print $2}' /proc/meminfo)
+    available_kib=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+    used_kib=$(( total_kib - available_kib ))
+    percent=$(( used_kib * 100 / total_kib ))
+
+    unit_label="${memory_unit:-MiB}"
+
+    case "$unit_label" in
+
+        # ── IEC (base 1024) ──────────────────────────────────────────────────
+        "B")
+            total_fmt=$(( total_kib * 1024 ))
+            used_fmt=$(( used_kib  * 1024 ))
+            ;;
+        "KiB")
+            total_fmt=$total_kib
+            used_fmt=$used_kib
+            ;;
+        "MiB")
+            total_fmt=$(( total_kib / 1024 ))
+            used_fmt=$(( used_kib  / 1024 ))
+            ;;
+        "GiB")
+            total_fmt=$(echo "scale=2; $total_kib / 1024 / 1024" | bc)
+            used_fmt=$(echo "scale=2; $used_kib  / 1024 / 1024" | bc)
+            ;;
+
+        # ── SI (base 1000) ───────────────────────────────────────────────────
+        "KB")
+            total_fmt=$(echo "scale=2; $total_kib * 1024 / 1000" | bc)
+            used_fmt=$(echo "scale=2; $used_kib  * 1024 / 1000" | bc)
+            ;;
+        "MB")
+            total_fmt=$(echo "scale=2; $total_kib * 1024 / 1000 / 1000" | bc)
+            used_fmt=$(echo "scale=2; $used_kib  * 1024 / 1000 / 1000" | bc)
+            ;;
+        "GB")
+            total_fmt=$(echo "scale=2; $total_kib * 1024 / 1000 / 1000 / 1000" | bc)
+            used_fmt=$(echo "scale=2; $used_kib  * 1024 / 1000 / 1000 / 1000" | bc)
+            ;;
+
+        # ── Bits (base 1024 × 8) ─────────────────────────────────────────────
+        "bits")
+            total_fmt=$(( total_kib * 1024 * 8 ))
+            used_fmt=$(( used_kib  * 1024 * 8 ))
+            ;;
+        "Kbits")
+            total_fmt=$(( total_kib * 8 ))
+            used_fmt=$(( used_kib  * 8 ))
+            ;;
+        "Mbits")
+            total_fmt=$(echo "scale=2; $total_kib * 8 / 1024" | bc)
+            used_fmt=$(echo "scale=2; $used_kib  * 8 / 1024" | bc)
+            ;;
+        "Gbits")
+            total_fmt=$(echo "scale=2; $total_kib * 8 / 1024 / 1024" | bc)
+            used_fmt=$(echo "scale=2; $used_kib  * 8 / 1024 / 1024" | bc)
+            ;;
+
+        # ── Unknown Unit ───────────────────────────────────────────────────
+        *)
+            total_fmt=$(( total_kib / 1024 ))
+            used_fmt=$(( used_kib  / 1024 ))
+            unit_label="MiB (default)"
+            ;;
+    esac
+
+    if [ "${memory_unit_fr:-false}" = "true" ]; then
+        unit_display=$(unit_to_fr "$unit_label")
+    else
+        unit_display="$unit_label"
+    fi
+
+    echo -e " ${used_fmt}/${total_fmt}${unit_display} ${percent}%"
+}
+
+# ─── CPU ──────────────────────────────────────────────────────────────────────
+cpu_usage_prompt() {
+    (( ${#cpu_history[@]} < cpu_history_size )) && return
+    local color=$WBlack
+    (( $cpu_percent >= 60 )) && color=$Orange
+    (( $cpu_percent >= 85 )) && color=$Red
+    echo -e " ${cpu_percent}%"
+}
+
+cpu_temp_prompt() {
+    local temp_file="/sys/class/thermal/thermal_zone0/temp"
+    [ ! -f "$temp_file" ] && return
+    local temp=$(( $(cat "$temp_file") / 1000 ))
+    local color=$WBlack
+    (( $temp >= 70 )) && color=$Orange
+    (( $temp >= 85 )) && color=$Red
+    echo -e " ${temp}°C"
+}
+
+# ─── Memory + CPU ───────────────────────────────────────────────────────
+mem_cpu_prompt() {
+    local txt last_color=""
+    local mem_part cpu_usage cpu_temp
+
+    [ "$show_memory_usage" = true ] && mem_part=$(mem_prompt)
+    [ "$show_cpu_usage"    = true ] && cpu_usage=$(cpu_usage_prompt)
+    [ "$show_cpu_temp"     = true ] && cpu_temp=$(cpu_temp_prompt)
+
+    if [ -z "$mem_part" ] && [ -z "$cpu_usage" ] && [ -z "$cpu_temp" ]; then
+        echo -e "\001${Gray}\002"
+        return
+    fi
+
+    txt+="\001${WBlack}\002"
+    # ── Memory ──────────────────────────────────────────────
+    if [ -n "$mem_part" ]; then
+        txt+="\001${Green}\002\001${WBlack}\002\001${On_Green}\002"
+        txt+=" ${mem_part} "
+        last_color=$On_Green
+    fi
+
+    # ── CPU usage ────────────────────────────────────────────
+    if [ -n "$cpu_usage" ]; then
+        if [ -n "$last_color" ]; then
+            txt+="\001${On_Yellow}\002\001${WBlack}\002\001${On_Yellow}\002"
+        else
+            txt+="\001${Yellow}\002\001${WBlack}\002\001${On_Yellow}\002"
+        fi
+        txt+=" 󰍛${cpu_usage} "
+        last_color=$On_Yellow
+    fi
+
+    # ── CPU temp ─────────────────────────────────────────────
+    if [ -n "$cpu_temp" ]; then
+        if [ -n "$last_color" ]; then
+            if [ "$last_color" != "$On_Yellow" ]; then
+                txt+="\001${On_Yellow}\002\001${WBlack}\002\001${On_Yellow}\002 󰍛"
+            fi
+        else
+            txt+="\001${Yellow}\002\001${WBlack}\002\001${On_Yellow}\002 󰍛"
+        fi
+        txt+=" ${cpu_temp} "
+        last_color=$On_Yellow
+    fi
+
+    if [ -n "$last_color" ]; then
+        txt+="\001${Gray}\002\001${last_color}\002"
+    fi
+
+    echo -e "$txt"
+}
+
+# ─── PS1 ──────────────────────────────────────────────────────────────────────
+export PS1="\n\
+\[${Blue}\]╭─\
+\$(os_logo)\
+\[${On_Blue}\]\[${Blue}\]\
+$(user_prompt)\
+\[${White}\]\t\
+\$(mem_cpu_prompt)\
+\$(timer_prompt)\
+\$(git_prompt)\
+\$(jobs_prompt)\
+\$(exit_prompt)\
+\n\
+\[${Blue}\]├──┤\
+\[${Yellow}\]\w\
+\[${Blue}\]|\
+\n\
+\[${Blue}\]╰─\$(conda_prompt)\$(user_symbol)\[${Blue}\] ❯\
+\[${Color_Off}\] "
