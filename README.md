@@ -127,6 +127,8 @@ __cpu_history_size=5        # Moving average window
     </div>
 </div>
 
+https://github.com/user-attachments/assets/84e373c5-34c6-4179-bd05-a31d94c07f03
+
 * Jobs and exit code
 
 ![](img/jobs.png)
@@ -137,6 +139,8 @@ __cpu_history_size=5        # Moving average window
         <video src="img/error.mp4" width="500" height="500" controls title="Visualization with Blue Orange (divergent) colormap"></video>
     </div>
 </div>
+
+https://github.com/user-attachments/assets/1d4f8b73-5a24-47d4-836b-f349dafa5ee2
 
 ---
 
@@ -169,12 +173,16 @@ Displays the **path** of the working directory.
     </div>
 </div>
 
+https://github.com/user-attachments/assets/a51b4634-bf89-454a-a17c-ca99708fcc37
+
 <div style="display: flex; justify-content: space-around; margin: 20px 0;">
     <div>
         <h3 style="text-align: center;">Root</h3>
         <video src="img/root.mp4" width="500" height="500" controls title="Visualization with Blue Orange (divergent) colormap"></video>
     </div>
 </div>
+
+https://github.com/user-attachments/assets/3849c289-20bc-4c6c-af4c-6f439c6c75d9
 
 ---
 
